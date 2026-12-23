@@ -1,0 +1,6 @@
+# Comptes, cours et réglages du serveur : ne jamais les envoyer sur Git
+/data/*
+!/data/.htaccess
+/.env
+
+*password*
