@@ -25,7 +25,7 @@ $config = [
 <header>
   <div class="maison">
     <?php if ($logo): ?><img src="<?= e($logo) ?>" alt=""><?php endif ?>
-    <div><h1<?= $logo && reglage('logo_seul') === '1' ? ' class="cache"' : '' ?>><?= e(reglage('societe')) ?></h1><p><?= e(reglage('agence')) ?></p></div>
+    <div><h1<?= $logo && reglage('logo_seul') === '1' ? ' class="cache"' : '' ?>><?= e(reglage('societe')) ?></h1><?php if (accueil() !== ''): ?><p class="accueil"><?= e(accueil()) ?></p><?php endif ?><p><?= e(reglage('agence')) ?></p></div>
   </div>
   <div class="meteo" id="meteo" hidden>
     <img id="meteo-image" alt=""><strong id="meteo-temperature"></strong>

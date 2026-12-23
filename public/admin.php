@@ -293,6 +293,9 @@ if ($gerant && $action === 'ecran') {
         regler('marches_off', champ('marches_on') ? '0' : '1');
         regler('bourse', champ('bourse'));
         regler('bourse_date', $jour);
+        if (champ('accueil') !== accueil()) {
+            regler('accueil', mb_substr(champ('accueil'), 0, 34));
+        }
         regler('societe', mb_substr(champ('societe'), 0, 60));
         regler('agence', mb_substr(champ('agence'), 0, 80));
         regler('messages', mb_substr(str_replace("\r", '', champ('messages')), 0, 1000));
@@ -482,6 +485,7 @@ unset($_SESSION['avis']);
 <h1>Écran</h1>
 <form method="post" action="admin.php?page=ecran" enctype="multipart/form-data" class="fiche"><?= jeton() ?><input type="hidden" name="action" value="ecran">
   <label>Nom de la société<input name="societe" maxlength="60" value="<?= $v('societe') ?>" required></label>
+  <label>Message de bienvenue, à côté du logo (vide pour ne rien afficher)<input name="accueil" maxlength="34" value="<?= $action === 'ecran' ? e(champ('accueil')) : e(accueil()) ?>"></label>
   <label>Agence, adresse ou téléphone<input name="agence" maxlength="80" value="<?= $v('agence') ?>"></label>
   <label>Messages en bas de l’écran, un par ligne<textarea name="messages" rows="4" maxlength="1000"><?= $v('messages') ?></textarea></label>
   <label>Devises par page (4 à 12). Jusqu’à 2 de plus tiennent sans changer de page<input type="number" name="lignes" min="4" max="12" value="<?= $v('lignes') ?>"></label>

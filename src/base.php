@@ -124,6 +124,13 @@ function regler(string $cle, string $valeur): void
     requete('INSERT INTO reglages VALUES (?, ?) ON CONFLICT(cle) DO UPDATE SET valeur = excluded.valeur', [$cle, $valeur]);
 }
 
+/** Message de bienvenue : « Bienvenue chez … » tant que le gérant ne l'a pas changé, rien s'il l'a vidé. */
+function accueil(): string
+{
+    $texte = requete("SELECT valeur FROM reglages WHERE cle = 'accueil'")->fetchColumn();
+    return $texte === false ? 'Bienvenue chez ' . reglage('societe') : $texte;
+}
+
 /** Demande aux écrans déjà allumés de se recharger (nom, logo, mise en page). */
 function rafraichir_ecrans(): void
 {
