@@ -19,7 +19,7 @@ $config = [
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cours de change – <?= e(reglage('societe')) ?></title>
 <link rel="icon" href="assets/icone.png">
-<link rel="stylesheet" href="assets/ecran.css">
+<link rel="stylesheet" href="assets/ecran.css?v=<?= filemtime(__DIR__ . '/assets/ecran.css') ?>">
 </head>
 <body>
 <header>
@@ -27,21 +27,27 @@ $config = [
     <?php if ($logo): ?><img src="<?= e($logo) ?>" alt=""><?php endif ?>
     <div><h1<?= $logo && reglage('logo_seul') === '1' ? ' class="cache"' : '' ?>><?= e(reglage('societe')) ?></h1><p><?= e(reglage('agence')) ?></p></div>
   </div>
+  <div class="meteo" id="meteo" hidden>
+    <img id="meteo-image" alt=""><strong id="meteo-temperature"></strong>
+    <p><span id="meteo-texte"></span><small>MET Norway, CC BY 4.0</small></p>
+  </div>
   <div class="temps"><strong id="heure"></strong><span id="jour"></span></div>
 </header>
 <main id="tableau">
   <div class="tete">
-    <div class="devise">Prix en francs CFA</div>
-    <div class="achat">Nous achetons</div>
-    <div class="vente">Nous vendons</div>
+    <div class="devise"><strong>Devises</strong><span>prix en francs CFA</span></div>
+    <div class="achat"><strong>Nous achetons</strong><span>vous recevez</span></div>
+    <div class="vente"><strong>Nous vendons</strong><span>vous payez</span></div>
   </div>
   <div id="lignes"></div>
 </main>
+<section id="marches" hidden><h2 id="marches-titre"></h2><div id="marches-liste"></div><small id="marches-source"></small></section>
 <footer>
   <p id="message"></p>
+  <p id="pages"></p>
   <p id="etat" role="status"></p>
 </footer>
 <script id="config" type="application/json"><?= json_encode($config, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?></script>
-<script src="assets/ecran.js"></script>
+<script src="assets/ecran.js?v=<?= filemtime(__DIR__ . '/assets/ecran.js') ?>"></script>
 </body>
 </html>

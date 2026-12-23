@@ -40,15 +40,18 @@
   }
 
   function afficher() {
-    var toutes = donnees.devises, pages = Math.max(1, Math.ceil(toutes.length / config.lignes));
+    var toutes = donnees.devises, pages = nombrePages();
     page = page % pages;
+    // Pages équilibrées : 14 devises donnent 7 + 7, jamais 12 + 2.
+    var debut = Math.ceil(page * toutes.length / pages), fin = Math.ceil((page + 1) * toutes.length / pages);
+    $('pages').textContent = pages > 1 ? 'Page ' + (page + 1) + ' sur ' + pages : '';
     var zone = $('lignes');
     zone.textContent = '';
     if (!toutes.length) {
       zone.appendChild(el('p', 'vide', 'Aucune devise à afficher. Ajoutez-en dans l’administration.'));
       return;
     }
-    toutes.slice(page * config.lignes, (page + 1) * config.lignes).forEach(function (d) {
+    toutes.slice(debut, fin).forEach(function (d) {
       var ligne = el('div', 'ligne' + (changes[d.code] > Date.now() ? ' change' : ''));
       var devise = el('div', 'devise'), img = el('img');
       img.src = 'assets/drapeaux/' + d.drapeau + '.svg';
@@ -63,6 +66,24 @@
       ligne.appendChild(el('div', 'prix vente', d.vente));
       zone.appendChild(ligne);
     });
+    ajuster();
+  }
+
+  /** Une ou deux devises en trop ne créent pas une page presque vide : on resserre les lignes. */
+  function nombrePages() {
+    var n = donnees.devises.length;
+    return n <= config.lignes + 2 ? 1 : Math.ceil(n / config.lignes);
+  }
+
+  /** Les lignes remplissent la hauteur ; les chiffres sont aussi grands que la ligne et la colonne le permettent. */
+  function ajuster() {
+    var zone = $('lignes'), lignes = zone.querySelectorAll('.ligne'), long = 1;
+    if (!lignes.length) return;
+    donnees.devises.forEach(function (d) { long = Math.max(long, d.achat.length, d.vente.length); });
+    var h = Math.min(zone.clientHeight / lignes.length, window.innerHeight * 0.17);
+    var colonne = lignes[0].querySelector('.prix').clientWidth;
+    zone.style.setProperty('--h', h + 'px');
+    zone.style.setProperty('--prix', Math.min(h * 0.78, colonne * 0.84 / (long * 0.58)) + 'px');
   }
 
   function recevoir(neuf) {
@@ -96,13 +117,77 @@
     $('message').textContent = config.messages.length ? config.messages[message++ % config.messages.length] : '';
   }
 
+  /* Température et marchés : si le service ne répond pas, le bloc disparaît et les cours gardent la place. */
+  var groupes = [], groupe = 0;
+
+  function infos() {
+    var x = new XMLHttpRequest();
+    x.open('GET', 'infos.php');
+    x.timeout = 20000;
+    x.onload = function () {
+      if (x.status !== 200) return;
+      var r;
+      try { r = JSON.parse(x.responseText); } catch (err) { return; }
+      dernieresInfos = Date.now();
+      montrerMeteo(r.meteo);
+      preparerMarches(r.marches);
+    };
+    x.send();
+  }
+
+  function montrerMeteo(m) {
+    $('meteo').hidden = !m;
+    if (!m) return;
+    $('meteo-temperature').textContent = m.temperature + '\u00a0°C';
+    $('meteo-texte').textContent = m.ville + (m.texte ? ', ' + m.texte : '');
+    $('meteo-image').hidden = !m.image;
+    if (m.image) $('meteo-image').src = 'assets/meteo/' + m.image + '.svg';
+  }
+
+  /** Coupe les longues listes pour que chaque passage tienne sur une ligne. */
+  function preparerMarches(recus) {
+    var taille = window.innerWidth > window.innerHeight ? 3 : 2;
+    groupes = [];
+    recus.forEach(function (g) {
+      var n = g.liste.length, tours = Math.ceil(n / taille);
+      for (var i = 0; i < tours; i++) groupes.push({ titre: g.titre, source: g.source, liste: g.liste.slice(Math.ceil(i * n / tours), Math.ceil((i + 1) * n / tours)) });
+    });
+    $('marches').hidden = !groupes.length;
+    if (groupes.length) montrerGroupe();
+    ajuster();
+  }
+
+  function montrerGroupe() {
+    var g = groupes[groupe % groupes.length], zone = $('marches-liste');
+    $('marches-titre').textContent = g.titre;
+    $('marches-source').textContent = g.source;
+    zone.textContent = '';
+    g.liste.forEach(function (v) {
+      var p = el('p');
+      p.appendChild(el('span', '', v.nom));
+      p.appendChild(el('b', '', v.valeur));
+      if (v.variation) p.appendChild(el('i', v.sens > 0 ? 'hausse' : v.sens < 0 ? 'baisse' : '', (v.sens > 0 ? '▲ ' : v.sens < 0 ? '▼ ' : '= ') + v.variation));
+      zone.appendChild(p);
+    });
+  }
+
+  var dernieresInfos = Date.now();
+  infos();
+  setInterval(infos, 300000);
+  setInterval(function () { if (groupes.length > 1) { groupe++; montrerGroupe(); } }, 9000);
+  // Sans nouvelles depuis 2 heures, on n'affiche plus une température ou des marchés dépassés.
+  setInterval(function () { if (Date.now() - dernieresInfos > 7200000) { montrerMeteo(null); preparerMarches([]); } }, 60000);
+
   horloge(); afficher(); messageSuivant();
   setInterval(horloge, 1000);
   setInterval(interroger, 10000);
   setInterval(messageSuivant, 10000);
   setInterval(function () {
-    if (donnees.devises.length > config.lignes) { page++; afficher(); }
+    if (nombrePages() > 1) { page++; afficher(); $('lignes').className = page % 2 ? 'tourne-a' : 'tourne-b'; }
   }, config.secondes * 1000);
+
+  window.addEventListener('resize', ajuster);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(ajuster);
 
   // Un clic ou la touche F met l'écran en plein écran.
   function pleinEcran() {

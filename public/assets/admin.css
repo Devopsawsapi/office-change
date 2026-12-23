@@ -38,6 +38,11 @@ label input, label select, label textarea { font-weight: 400; margin-top: 4px; }
 .case { font-weight: 400; margin: 10px 0 0; } .case input { margin: 0 6px 0 0; }
 .fiche { max-width: 520px; } .fiche label { margin-bottom: 18px; }
 .ligne { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; } .ligne label { flex: 1 1 180px; }
+fieldset { border: 0; padding: 0; margin: 0 0 26px; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 2px 16px; }
+legend { font-weight: 600; font-size: 18px; padding: 0 0 6px; }
+.choix { font-weight: 400; display: flex; align-items: center; gap: 9px; padding: 6px 4px; cursor: pointer; } .choix:hover { background: var(--papier); }
+.choix img { width: 28px; height: 21px; flex: none; box-shadow: 0 0 0 1px rgba(16, 35, 74, .18); } .choix input { flex: none; }
+.personne { margin: 0; padding: 12px 8px; border-bottom: 1px solid var(--filet); } summary { cursor: pointer; } .personne .ligne { margin: 16px 0; max-width: 560px; } .personne b { margin-right: 8px; }
 .logo { max-height: 80px; max-width: 240px; }
 .avis, .erreur, .alerte { padding: 14px 18px; margin: 0 0 20px; }
 .avis { background: #dbe6fb; } .erreur { background: #fbdcdc; } .alerte { background: #ffe9a3; } .alerte p { margin: 0; }

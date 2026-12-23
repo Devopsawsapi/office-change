@@ -1,6 +1,7 @@
 <?php
 /* Administration : cours, devises, écran, historique, utilisateurs. */
 require dirname(__DIR__) . '/src/base.php';
+require dirname(__DIR__) . '/src/infos.php';
 entetes();
 header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'self'; form-action 'self'");
 $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
@@ -41,6 +42,42 @@ function connecter(array $u): void
 {
     session_regenerate_id(true);
     $_SESSION['utilisateur'] = (int) $u['id'];
+    $_SESSION['empreinte'] = empreinte($u);
+}
+
+/** Change avec le mot de passe : le modifier déconnecte aussitôt les autres appareils. */
+function empreinte(array $u): string
+{
+    return hash('sha256', $u['passe']);
+}
+
+/**
+ * Le tout premier compte est super admin : hors du PC lui-même, il faut le code BDC_CODE du fichier .env.
+ * Renvoie 'libre', 'code' (code à saisir) ou 'ferme' (aucun code défini).
+ */
+function acces_installation(): string
+{
+    if (strlen((string) getenv('BDC_CODE')) >= 8) {
+        return 'code';
+    }
+    return in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) ? 'libre' : 'ferme';
+}
+
+/** Trop d'essais depuis cette adresse ? */
+function bloque(): bool
+{
+    requete('DELETE FROM echecs WHERE date < ?', [time() - 900]);
+    return (int) requete('SELECT COUNT(*) FROM echecs WHERE ip = ?', [$_SERVER['REMOTE_ADDR'] ?? ''])->fetchColumn() >= 8;
+}
+
+function noter_echec(): void
+{
+    requete('INSERT INTO echecs VALUES (?, ?)', [$_SERVER['REMOTE_ADDR'] ?? '', time()]);
+}
+
+function erreur_passe(string $passe): string
+{
+    return mb_strlen($passe) < 10 ? 'Choisissez un mot de passe d’au moins 10 caractères.' : '';
 }
 
 /** Renvoie un message d'erreur, ou '' si le compte est valable. */
@@ -49,8 +86,8 @@ function erreur_compte(string $nom, string $passe): string
     if ($nom === '' || mb_strlen($nom) > 40) {
         return 'Indiquez un nom de 1 à 40 caractères.';
     }
-    if (strlen($passe) < 8) {
-        return 'Choisissez un mot de passe d’au moins 8 caractères.';
+    if (erreur_passe($passe)) {
+        return erreur_passe($passe);
     }
     if (requete('SELECT 1 FROM utilisateurs WHERE nom = ?', [$nom])->fetchColumn()) {
         return 'Ce nom est déjà utilisé.';
@@ -71,31 +108,42 @@ if ($post && !hash_equals($_SESSION['jeton'], champ('jeton'))) {
 $erreur = '';
 $premier = !requete('SELECT 1 FROM utilisateurs')->fetchColumn();
 $moi = isset($_SESSION['utilisateur'])
-    ? requete('SELECT id, nom, role FROM utilisateurs WHERE id = ?', [$_SESSION['utilisateur']])->fetch() : false;
+    ? requete('SELECT * FROM utilisateurs WHERE id = ?', [$_SESSION['utilisateur']])->fetch() : false;
+if ($moi && !hash_equals(empreinte($moi), $_SESSION['empreinte'] ?? '')) {
+    $moi = false;
+}
 $action = $post ? champ('action') : '';
 
 /* ---------- Accès ---------- */
 if ($premier && $action === 'installer') {
-    $erreur = erreur_compte(champ('nom'), champ('passe'));
+    $acces = acces_installation();
+    if ($acces === 'ferme') {
+        $erreur = 'La création du premier compte est verrouillée.';
+    } elseif (bloque()) {
+        $erreur = 'Trop d’essais. Attendez 15 minutes.';
+    } elseif ($acces === 'code' && !hash_equals((string) getenv('BDC_CODE'), champ('code'))) {
+        noter_echec();
+        $erreur = 'Code d’installation incorrect.';
+    } else {
+        $erreur = erreur_compte(champ('nom'), champ('passe'));
+    }
     if (!$erreur) {
-        creer_compte(champ('nom'), champ('passe'), 'gerant');
+        creer_compte(champ('nom'), champ('passe'), 'superadmin');
         connecter(requete('SELECT * FROM utilisateurs')->fetch());
         vers('cours');
     }
 }
 if (!$premier && !$moi && $action === 'entrer') {
-    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
-    requete('DELETE FROM echecs WHERE date < ?', [time() - 900]);
-    if ((int) requete('SELECT COUNT(*) FROM echecs WHERE ip = ?', [$ip])->fetchColumn() >= 8) {
+    if (bloque()) {
         $erreur = 'Trop d’essais. Attendez 15 minutes.';
     } else {
         $u = requete('SELECT * FROM utilisateurs WHERE nom = ?', [champ('nom')])->fetch();
         if ($u && password_verify(champ('passe'), $u['passe'])) {
-            requete('DELETE FROM echecs WHERE ip = ?', [$ip]);
+            requete('DELETE FROM echecs WHERE ip = ?', [$_SERVER['REMOTE_ADDR'] ?? '']);
             connecter($u);
             vers('cours');
         }
-        requete('INSERT INTO echecs VALUES (?, ?)', [$ip, time()]);
+        noter_echec();
         $erreur = 'Nom ou mot de passe incorrect.';
     }
 }
@@ -106,11 +154,16 @@ if ($action === 'sortir') {
     exit;
 }
 
-$gerant = $moi && $moi['role'] === 'gerant';
+$super = $moi && $moi['role'] === 'superadmin';
+$gerant = $super || ($moi && $moi['role'] === 'gerant');
 $pages = ['cours' => 'Cours', 'historique' => 'Historique'];
 if ($gerant) {
-    $pages += ['devises' => 'Devises', 'ecran' => 'Écran', 'utilisateurs' => 'Utilisateurs'];
+    $pages += ['devises' => 'Devises', 'ecran' => 'Écran'];
 }
+if ($super) {
+    $pages += ['utilisateurs' => 'Utilisateurs'];
+}
+$pages += ['compte' => 'Mon mot de passe'];
 $page = is_string($_GET['page'] ?? null) && isset($pages[$_GET['page']]) ? $_GET['page'] : 'cours';
 $alertes = [];
 $saisie = null;
@@ -194,11 +247,14 @@ if ($gerant && $action === 'devises') {
     vers('devises', 'Devises enregistrées.');
 }
 if ($gerant && $action === 'ajouter') {
-    $c = champ('code');
-    if (isset(DEVISES[$c])) {
-        requete('INSERT OR IGNORE INTO devises (code, unite, position) SELECT ?, ?, COALESCE(MAX(position), 0) + 1 FROM devises', [$c, DEVISES[$c][2]]);
-        vers('cours', DEVISES[$c][0] . ' : devise ajoutée. Saisissez ses cours puis publiez.');
+    $ajout = array_intersect_key(DEVISES, tableau('codes'));
+    foreach ($ajout as $c => $d) {
+        requete('INSERT OR IGNORE INTO devises (code, unite, position) SELECT ?, ?, COALESCE(MAX(position), 0) + 1 FROM devises', [$c, $d[2]]);
     }
+    if ($ajout) {
+        vers('cours', implode(', ', array_keys($ajout)) . ' : ajout fait. Saisissez leurs cours puis publiez pour les afficher à l’écran.');
+    }
+    $erreur = 'Cochez au moins une devise à ajouter.';
 }
 if ($gerant && $action === 'retirer' && isset(DEVISES[champ('code')])) {
     requete('DELETE FROM devises WHERE code = ?', [champ('code')]);
@@ -220,7 +276,23 @@ if ($gerant && $action === 'ecran') {
     if (champ('societe') === '') {
         $erreur = 'Indiquez le nom de la société.';
     }
+    if (champ('meteo_on') && !filter_var(champ('meteo_contact'), FILTER_VALIDATE_EMAIL)) {
+        $erreur = 'Pour la température, indiquez un e-mail de contact valable.';
+    }
+    if (lire_bourse(champ('bourse')) === null) {
+        $erreur = 'Bourse : écrivez une valeur par ligne, sous la forme « Nom ; cours ; variation », par exemple « Ma valeur ; 1250 ; +0,5 ».';
+    }
+    $jour = champ('bourse_date');
+    if (champ('bourse') !== '' && (!preg_match('/^\d{4}-\d\d-\d\d$/', $jour) || !checkdate((int) substr($jour, 5, 2), (int) substr($jour, 8, 2), (int) substr($jour, 0, 4)) || $jour > date('Y-m-d'))) {
+        $erreur = 'Bourse : indiquez la date de ces cours, aujourd’hui au plus tard.';
+    }
     if (!$erreur) {
+        regler('meteo_on', champ('meteo_on') ? '1' : '0');
+        regler('meteo_ville', champ('meteo_ville'));
+        regler('meteo_contact', champ('meteo_contact'));
+        regler('marches_off', champ('marches_on') ? '0' : '1');
+        regler('bourse', champ('bourse'));
+        regler('bourse_date', $jour);
         regler('societe', mb_substr(champ('societe'), 0, 60));
         regler('agence', mb_substr(champ('agence'), 0, 80));
         regler('messages', mb_substr(str_replace("\r", '', champ('messages')), 0, 1000));
@@ -232,19 +304,52 @@ if ($gerant && $action === 'ecran') {
         vers('ecran', 'Réglages enregistrés. L’écran se recharge dans les 10 secondes.');
     }
 }
-if ($gerant && $action === 'creer') {
+/* ---------- Réservé au super admin ---------- */
+if ($super && $action === 'creer') {
+    $role = isset(ROLES[champ('role')]) ? champ('role') : 'agent';
     $erreur = erreur_compte(champ('nom'), champ('passe'));
     if (!$erreur) {
-        creer_compte(champ('nom'), champ('passe'), champ('role') === 'gerant' ? 'gerant' : 'agent');
-        vers('utilisateurs', 'Compte créé pour ' . champ('nom') . '.');
+        creer_compte(champ('nom'), champ('passe'), $role);
+        vers('utilisateurs', 'Compte ' . ROLES[$role] . ' créé pour ' . champ('nom') . '.');
     }
 }
-if ($gerant && $action === 'supprimer') {
-    if ((int) champ('id') === (int) $moi['id']) {
-        $erreur = 'Vous ne pouvez pas supprimer votre propre compte.';
+if ($super && in_array($action, ['role', 'passe', 'supprimer'], true)) {
+    $u = requete('SELECT * FROM utilisateurs WHERE id = ?', [(int) champ('id')])->fetch();
+    if (!$u) {
+        $erreur = 'Ce compte n’existe plus.';
+    } elseif ($u['id'] == $moi['id']) {
+        // Garantit qu'il reste toujours un super admin.
+        $erreur = 'Vous ne pouvez pas modifier votre propre compte ici.';
+    } elseif ($action === 'role' && isset(ROLES[champ('role')])) {
+        requete('UPDATE utilisateurs SET role = ? WHERE id = ?', [champ('role'), $u['id']]);
+        vers('utilisateurs', $u['nom'] . ' est maintenant ' . ROLES[champ('role')] . '.');
+    } elseif ($action === 'passe') {
+        $erreur = erreur_passe(champ('passe'));
+        if (!$erreur) {
+            requete('UPDATE utilisateurs SET passe = ? WHERE id = ?', [password_hash(champ('passe'), PASSWORD_DEFAULT), $u['id']]);
+            vers('utilisateurs', 'Mot de passe changé pour ' . $u['nom'] . '.');
+        }
+    } elseif ($action === 'supprimer') {
+        requete('DELETE FROM utilisateurs WHERE id = ?', [$u['id']]);
+        vers('utilisateurs', 'Compte de ' . $u['nom'] . ' supprimé.');
+    }
+}
+
+/* ---------- Pour tous ---------- */
+if ($moi && $action === 'mon_passe') {
+    if (bloque()) {
+        $erreur = 'Trop d’essais. Attendez 15 minutes.';
+    } elseif (!password_verify(champ('actuel'), $moi['passe'])) {
+        noter_echec();
+        $erreur = 'Le mot de passe actuel est incorrect.';
     } else {
-        requete('DELETE FROM utilisateurs WHERE id = ?', [(int) champ('id')]);
-        vers('utilisateurs', 'Compte supprimé.');
+        $erreur = erreur_passe(champ('passe')) ?: (champ('passe') !== champ('encore') ? 'Les deux nouveaux mots de passe sont différents.' : '');
+    }
+    if (!$erreur) {
+        $moi['passe'] = password_hash(champ('passe'), PASSWORD_DEFAULT);
+        requete('UPDATE utilisateurs SET passe = ? WHERE id = ?', [$moi['passe'], $moi['id']]);
+        connecter($moi);
+        vers('compte', 'Mot de passe changé. Vos autres appareils sont déconnectés.');
     }
 }
 
@@ -274,21 +379,27 @@ unset($_SESSION['avis']);
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= $moi ? e($pages[$page]) : 'Connexion' ?> – <?= e(reglage('societe')) ?></title>
 <link rel="icon" href="assets/icone.png">
-<link rel="stylesheet" href="assets/admin.css">
+<link rel="stylesheet" href="assets/admin.css?v=<?= filemtime(__DIR__ . '/assets/admin.css') ?>">
 </head>
 <body>
 <?php if (!$moi): ?>
 <main class="porte">
   <?php if (reglage('logo')): ?><img src="<?= e(reglage('logo')) ?>" alt="<?= e(reglage('societe')) ?>"><?php endif ?>
-  <h1><?= $premier ? 'Créer le compte du gérant' : 'Connexion' ?></h1>
-  <?php if ($premier): ?><p>Ce premier compte gère les cours, l’écran et les autres utilisateurs.</p><?php endif ?>
+  <h1><?= $premier ? 'Créer le super admin' : 'Connexion' ?></h1>
+  <?php $acces = $premier ? acces_installation() : ''; ?>
+  <?php if ($premier && $acces !== 'ferme'): ?><p>Ce premier compte a tous les droits. Lui seul pourra créer les autres.</p><?php endif ?>
   <?php if ($erreur || $avis): ?><p class="erreur" role="alert"><?= e($erreur ?: $avis) ?></p><?php endif ?>
+  <?php if ($acces === 'ferme'): ?>
+  <p>La création du premier compte est verrouillée. Sur le serveur, ajoutez au fichier <b>.env</b> une ligne <b>BDC_CODE=</b> suivie d’un code secret d’au moins 8 caractères, puis rechargez cette page.</p>
+  <?php else: ?>
   <form method="post"><?= jeton() ?>
     <input type="hidden" name="action" value="<?= $premier ? 'installer' : 'entrer' ?>">
+    <?php if ($acces === 'code'): ?><label>Code d’installation<input type="password" name="code" autocomplete="off" required></label><?php endif ?>
     <label>Nom<input name="nom" value="<?= e(champ('nom')) ?>" autocomplete="username" required autofocus></label>
     <label>Mot de passe<input type="password" name="passe" autocomplete="<?= $premier ? 'new-password' : 'current-password' ?>" required></label>
     <button><?= $premier ? 'Créer le compte' : 'Se connecter' ?></button>
   </form>
+  <?php endif ?>
 </main>
 <?php else: ?>
 <nav>
@@ -354,24 +465,45 @@ unset($_SESSION['avis']);
 </tbody>
 </table>
 <div class="barre"><button form="liste">Enregistrer les devises</button></div>
-<h2>Ajouter une devise</h2>
-<form method="post" action="admin.php?page=devises" class="ligne"><?= jeton() ?><input type="hidden" name="action" value="ajouter">
-  <label>Devise<select name="code"><?php foreach (array_diff_key(DEVISES, array_column($liste, null, 'code')) as $c => $i): ?><option value="<?= $c ?>"><?= $c ?>, <?= e($i[0]) ?></option><?php endforeach ?></select></label>
-  <button>Ajouter la devise</button>
+<h2>Ajouter des devises</h2>
+<p class="aide">Cochez une ou plusieurs devises. Elles s’afficheront à l’écran dès que vous aurez publié un prix.</p>
+<form method="post" action="admin.php?page=devises"><?= jeton() ?><input type="hidden" name="action" value="ajouter">
+<?php $reste = array_diff_key(DEVISES, array_column($liste, null, 'code')); foreach ([AFRIQUE, EUROPE, AMERIQUES, ASIE] as $region): ?>
+<?php $ici = array_filter($reste, fn ($d) => $d[3] === $region); if ($ici): ?>
+<fieldset><legend><?= e($region) ?></legend>
+<?php foreach ($ici as $c => $d): ?><label class="choix"><input type="checkbox" name="codes[<?= $c ?>]" value="1"><img src="assets/drapeaux/<?= $d[1] ?>.svg" alt="" loading="lazy"><b><?= $c ?></b> <?= e($d[0]) ?></label><?php endforeach ?>
+</fieldset>
+<?php endif; endforeach ?>
+<div class="barre"><button>Ajouter les devises cochées</button></div>
 </form>
 
-<?php elseif ($page === 'ecran'): $v = fn ($cle) => e($action === 'ecran' ? champ($cle) : reglage($cle)); ?>
+<?php elseif ($page === 'ecran'): $v = fn ($cle) => e($action === 'ecran' ? champ($cle) : reglage($cle));
+    $coche = fn ($cle, $actuel) => ($action === 'ecran' ? champ($cle) !== '' : $actuel) ? ' checked' : ''; ?>
 <h1>Écran</h1>
 <form method="post" action="admin.php?page=ecran" enctype="multipart/form-data" class="fiche"><?= jeton() ?><input type="hidden" name="action" value="ecran">
   <label>Nom de la société<input name="societe" maxlength="60" value="<?= $v('societe') ?>" required></label>
   <label>Agence, adresse ou téléphone<input name="agence" maxlength="80" value="<?= $v('agence') ?>"></label>
   <label>Messages en bas de l’écran, un par ligne<textarea name="messages" rows="4" maxlength="1000"><?= $v('messages') ?></textarea></label>
-  <label>Devises par page (4 à 12)<input type="number" name="lignes" min="4" max="12" value="<?= $v('lignes') ?>"></label>
+  <label>Devises par page (4 à 12). Jusqu’à 2 de plus tiennent sans changer de page<input type="number" name="lignes" min="4" max="12" value="<?= $v('lignes') ?>"></label>
   <label>Secondes avant la page suivante<input type="number" name="secondes" min="5" max="60" value="<?= $v('secondes') ?>"></label>
   <label>Logo (PNG, JPG ou WebP, 500 Ko maximum)<input type="file" name="logo" accept="image/png,image/jpeg,image/webp"></label>
   <?php if (reglage('logo')): ?><p><img class="logo" src="<?= e(reglage('logo')) ?>" alt="Logo actuel"></p>
   <label class="case"><input type="checkbox" name="sans_logo" value="1"> Retirer le logo</label><?php endif ?>
   <label class="case"><input type="checkbox" name="logo_seul" value="1"<?= reglage('logo_seul') === '1' ? ' checked' : '' ?>> Le logo contient déjà le nom : ne pas le répéter à l’écran</label>
+
+  <h2>Température</h2>
+  <label class="case"><input type="checkbox" name="meteo_on" value="1"<?= $coche('meteo_on', reglage('meteo_on') === '1') ?>> Afficher la température</label>
+  <p class="aide">Service gratuit de l’institut météorologique norvégien. En l’activant, vous acceptez <a href="https://docs.api.met.no/doc/TermsOfService" target="_blank" rel="noreferrer">ses conditions</a>, qui demandent un contact.</p>
+  <label>Ville<select name="meteo_ville"><?php $ville = $action === 'ecran' ? champ('meteo_ville') : ville_meteo(); foreach (array_keys(VILLES) as $n): ?><option<?= $n === $ville ? ' selected' : '' ?>><?= e($n) ?></option><?php endforeach ?></select></label>
+  <label>E-mail de contact, transmis au service météo<input type="email" name="meteo_contact" maxlength="100" value="<?= $v('meteo_contact') ?>"></label>
+  <?php if (reglage('meteo_on') === '1'): ?><p class="aide"><?= e(etat_reserve(reserve_meteo())) ?></p><?php endif ?>
+
+  <h2>Marchés et bourse</h2>
+  <label class="case"><input type="checkbox" name="marches_on" value="1"<?= $coche('marches_on', reglage('marches_off') !== '1') ?>> Afficher le marché mondial des devises (EUR/USD, USD/CNY…)</label>
+  <p class="aide">Taux de référence de la Banque centrale européenne, mis à jour les jours ouvrés. <?= reglage('marches_off') !== '1' ? e(etat_reserve(reserve_marches())) : '' ?></p>
+  <label>Bourse, une valeur par ligne : nom ; cours ; variation en %<textarea name="bourse" rows="4" maxlength="1000"><?= $v('bourse') ?></textarea></label>
+  <p class="aide">À recopier depuis le bulletin de la <a href="https://bvm-ac.org/" target="_blank" rel="noreferrer">BVMAC</a>, par exemple. La variation est facultative. Après 7 jours, ces cours disparaissent de l’écran.</p>
+  <label>Date de ces cours<input type="date" name="bourse_date" max="<?= date('Y-m-d') ?>" value="<?= $v('bourse_date') ?: date('Y-m-d') ?>"></label>
   <button>Enregistrer les réglages</button>
 </form>
 
@@ -390,25 +522,51 @@ unset($_SESSION['avis']);
 </table>
 <?php endif ?>
 
+<?php elseif ($page === 'compte'): ?>
+<h1>Mon mot de passe</h1>
+<p class="aide">Vous êtes connecté comme <?= e($moi['nom']) ?>, <?= ROLES[$moi['role']] ?>.</p>
+<form method="post" action="admin.php?page=compte" class="fiche"><?= jeton() ?><input type="hidden" name="action" value="mon_passe">
+  <label>Mot de passe actuel<input type="password" name="actuel" required autocomplete="current-password"></label>
+  <label>Nouveau mot de passe (10 caractères au moins)<input type="password" name="passe" minlength="10" required autocomplete="new-password"></label>
+  <label>Nouveau mot de passe, encore une fois<input type="password" name="encore" minlength="10" required autocomplete="new-password"></label>
+  <button>Changer le mot de passe</button>
+</form>
+
 <?php else: ?>
 <h1>Utilisateurs</h1>
-<p class="aide">Un agent publie les cours et consulte l’historique. Un gérant a accès à tout.</p>
-<table>
-<thead><tr><th>Nom</th><th>Rôle</th><th></th></tr></thead>
+<p class="aide">Seul un super admin voit cette page et crée des comptes.</p>
+<table class="droits">
+<thead><tr><th>Profil</th><th>Ce qu’il peut faire</th></tr></thead>
 <tbody>
-<?php foreach (requete('SELECT id, nom, role FROM utilisateurs ORDER BY nom') as $u): ?>
-<tr><td><?= e($u['nom']) ?></td><td><?= $u['role'] === 'gerant' ? 'Gérant' : 'Agent' ?></td>
-<td><?php if ($u['id'] != $moi['id']): ?><form method="post" action="admin.php?page=utilisateurs"><?= jeton() ?><input type="hidden" name="action" value="supprimer"><input type="hidden" name="id" value="<?= $u['id'] ?>"><button class="lien">Supprimer</button></form><?php endif ?></td></tr>
-<?php endforeach ?>
+<tr><td><b>Super admin</b></td><td>Tout, y compris créer, modifier et supprimer les comptes</td></tr>
+<tr><td><b>Gérant</b></td><td>Cours, historique, devises et réglages de l’écran</td></tr>
+<tr><td><b>Agent</b></td><td>Cours et historique</td></tr>
 </tbody>
 </table>
+
 <h2>Créer un compte</h2>
 <form method="post" action="admin.php?page=utilisateurs" class="ligne"><?= jeton() ?><input type="hidden" name="action" value="creer">
-  <label>Nom<input name="nom" maxlength="40" required autocomplete="off"></label>
-  <label>Mot de passe<input type="password" name="passe" minlength="8" required autocomplete="new-password"></label>
-  <label>Rôle<select name="role"><option value="agent">Agent</option><option value="gerant">Gérant</option></select></label>
+  <label>Nom<input name="nom" maxlength="40" required autocomplete="off" value="<?= $action === 'creer' ? e(champ('nom')) : '' ?>"></label>
+  <label>Mot de passe (10 caractères au moins)<input type="password" name="passe" minlength="10" required autocomplete="new-password"></label>
+  <label>Profil<select name="role"><?php foreach (array_reverse(ROLES) as $r => $titre): ?><option value="<?= $r ?>"><?= $titre ?></option><?php endforeach ?></select></label>
   <button>Créer le compte</button>
 </form>
+
+<h2>Comptes existants</h2>
+<?php foreach (requete("SELECT id, nom, role FROM utilisateurs ORDER BY CASE role WHEN 'superadmin' THEN 0 WHEN 'gerant' THEN 1 ELSE 2 END, nom") as $u): $nom = e($u['nom']); $cache = jeton() . '<input type="hidden" name="id" value="' . $u['id'] . '">'; ?>
+<?php if ($u['id'] == $moi['id']): ?>
+<p class="personne"><b><?= $nom ?></b> <?= ROLES[$u['role']] ?> (vous)</p>
+<?php else: ?>
+<details class="personne"><summary><b><?= $nom ?></b> <?= ROLES[$u['role']] ?></summary>
+  <form method="post" action="admin.php?page=utilisateurs" class="ligne"><?= $cache ?><input type="hidden" name="action" value="role">
+    <label>Profil<select name="role"><?php foreach (ROLES as $r => $titre): ?><option value="<?= $r ?>"<?= $r === $u['role'] ? ' selected' : '' ?>><?= $titre ?></option><?php endforeach ?></select></label>
+    <button>Changer le profil</button></form>
+  <form method="post" action="admin.php?page=utilisateurs" class="ligne"><?= $cache ?><input type="hidden" name="action" value="passe">
+    <label>Nouveau mot de passe<input type="password" name="passe" minlength="10" required autocomplete="new-password"></label>
+    <button>Changer le mot de passe</button></form>
+  <form method="post" action="admin.php?page=utilisateurs"><?= $cache ?><input type="hidden" name="action" value="supprimer"><button class="lien">Supprimer le compte de <?= $nom ?></button></form>
+</details>
+<?php endif; endforeach ?>
 <?php endif ?>
 </main>
 <?php endif ?>

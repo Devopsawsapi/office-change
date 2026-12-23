@@ -12,48 +12,9 @@ foreach (is_file($env = dirname(__DIR__) . '/.env') ? file($env, FILE_IGNORE_NEW
 
 date_default_timezone_set(getenv('BDC_FUSEAU') ?: 'Africa/Brazzaville');
 
-const DEVISES = [
-    // code => [nom, drapeau, unité de cotation conseillée]
-    'EUR' => ['Euro', 'eu', 1],
-    'USD' => ['Dollar américain', 'us', 1],
-    'GBP' => ['Livre sterling', 'gb', 1],
-    'CHF' => ['Franc suisse', 'ch', 1],
-    'CAD' => ['Dollar canadien', 'ca', 1],
-    'CNY' => ['Yuan chinois', 'cn', 1],
-    'AED' => ['Dirham des Émirats', 'ae', 1],
-    'ZAR' => ['Rand sud-africain', 'za', 1],
-    'MAD' => ['Dirham marocain', 'ma', 1],
-    'NGN' => ['Naira nigérian', 'ng', 100],
-    'CDF' => ['Franc congolais', 'cd', 100],
-    'XOF' => ['Franc CFA (UEMOA)', 'sn', 100],
-    'JPY' => ['Yen japonais', 'jp', 100],
-    'INR' => ['Roupie indienne', 'in', 100],
-    'BRL' => ['Real brésilien', 'br', 1],
-    'TRY' => ['Livre turque', 'tr', 1],
-    'SAR' => ['Riyal saoudien', 'sa', 1],
-    'QAR' => ['Riyal qatarien', 'qa', 1],
-    'KWD' => ['Dinar koweïtien', 'kw', 1],
-    'EGP' => ['Livre égyptienne', 'eg', 1],
-    'GHS' => ['Cedi ghanéen', 'gh', 1],
-    'KES' => ['Shilling kényan', 'ke', 100],
-    'RWF' => ['Franc rwandais', 'rw', 100],
-    'TZS' => ['Shilling tanzanien', 'tz', 1000],
-    'UGX' => ['Shilling ougandais', 'ug', 1000],
-    'DZD' => ['Dinar algérien', 'dz', 100],
-    'TND' => ['Dinar tunisien', 'tn', 1],
-    'MRU' => ['Ouguiya mauritanien', 'mr', 1],
-    'GNF' => ['Franc guinéen', 'gn', 1000],
-    'AOA' => ['Kwanza angolais', 'ao', 100],
-    'ZMW' => ['Kwacha zambien', 'zm', 1],
-    'ETB' => ['Birr éthiopien', 'et', 1],
-    'SEK' => ['Couronne suédoise', 'se', 1],
-    'NOK' => ['Couronne norvégienne', 'no', 1],
-    'DKK' => ['Couronne danoise', 'dk', 1],
-    'AUD' => ['Dollar australien', 'au', 1],
-    'RUB' => ['Rouble russe', 'ru', 1],
-    'KRW' => ['Won sud-coréen', 'kr', 1000],
-    'SGD' => ['Dollar de Singapour', 'sg', 1],
-];
+require __DIR__ . '/devises.php';
+
+const ROLES = ['superadmin' => 'Super admin', 'gerant' => 'Gérant', 'agent' => 'Agent'];
 
 /** Cours FICTIFS, pour que l'écran ne soit pas vide au premier lancement. */
 const EXEMPLES = [
@@ -77,15 +38,8 @@ function db(): PDO
     $existe = $db->query("SELECT 1 FROM sqlite_master WHERE name = 'reglages'")->fetchColumn();
     if (!$existe) {
         installer($db);
-    } elseif (!$db->query("SELECT 1 FROM reglages WHERE cle = 'logo_seul'")->fetchColumn()) {
-        // Base créée avec la première version : on ajoute la marque sans toucher aux cours ni aux textes personnalisés.
-        $db->exec("BEGIN IMMEDIATE;
-            UPDATE reglages SET valeur = 'Office Change' WHERE cle = 'societe' AND valeur = 'Votre bureau de change';
-            INSERT OR IGNORE INTO reglages SELECT 'logo_seul', CASE valeur WHEN '' THEN '1' ELSE '0' END FROM reglages WHERE cle = 'logo';
-            UPDATE reglages SET valeur = 'assets/logo.png' WHERE cle = 'logo' AND valeur = '';
-            UPDATE reglages SET valeur = valeur + 1 WHERE cle = 'version';
-            COMMIT");
     }
+    mettre_a_jour($db);
     return $db;
 }
 
@@ -117,6 +71,38 @@ function installer(PDO $db): void
     $i = 0;
     foreach (EXEMPLES as $code => [$achat, $vente]) {
         $d->execute([$code, DEVISES[$code][2], $achat, $vente, ++$i]);
+    }
+    $db->exec('COMMIT');
+}
+
+/** Met à niveau une base créée par une version précédente, sans toucher aux cours ni aux textes. */
+function mettre_a_jour(PDO $db): void
+{
+    $schema = fn () => (int) $db->query("SELECT valeur FROM reglages WHERE cle = 'schema'")->fetchColumn();
+    if ($schema() >= 2) {
+        return;
+    }
+    $db->exec('BEGIN IMMEDIATE');
+    if ($schema() < 2) { // relu sous verrou : deux pages peuvent s'ouvrir en même temps
+        $db->exec("UPDATE reglages SET valeur = 'Office Change' WHERE cle = 'societe' AND valeur = 'Votre bureau de change'");
+        if (!$db->query("SELECT 1 FROM reglages WHERE cle = 'logo_seul'")->fetchColumn()) {
+            $db->exec("INSERT INTO reglages SELECT 'logo_seul', CASE valeur WHEN '' THEN '1' ELSE '0' END FROM reglages WHERE cle = 'logo'");
+            $db->exec("UPDATE reglages SET valeur = 'assets/logo.png' WHERE cle = 'logo' AND valeur = ''");
+        }
+        // Nouveau rôle : le plus ancien gérant devient super admin.
+        $db->exec("CREATE TABLE utilisateurs_2 (
+            id INTEGER PRIMARY KEY, nom TEXT NOT NULL UNIQUE COLLATE NOCASE, passe TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('superadmin','gerant','agent')))");
+        $db->exec('INSERT INTO utilisateurs_2 SELECT id, nom, passe, role FROM utilisateurs');
+        $db->exec("UPDATE utilisateurs_2 SET role = 'superadmin' WHERE id = (SELECT MIN(id) FROM utilisateurs_2 WHERE role = 'gerant')");
+        $db->exec('DROP TABLE utilisateurs');
+        $db->exec('ALTER TABLE utilisateurs_2 RENAME TO utilisateurs');
+        $d = $db->prepare('INSERT OR IGNORE INTO devises (code, unite, position) SELECT ?, ?, COALESCE(MAX(position), 0) + 1 FROM devises');
+        foreach (A_COTER as $code) {
+            $d->execute([$code, DEVISES[$code][2]]);
+        }
+        $db->exec("INSERT OR REPLACE INTO reglages VALUES ('schema', '2')");
+        $db->exec("UPDATE reglages SET valeur = valeur + 1 WHERE cle = 'version'");
     }
     $db->exec('COMMIT');
 }
@@ -182,14 +168,11 @@ function nombre(float|int|string|null $n, ?int $dec = null): string
     return $n === null ? '–' : number_format((float) $n, $dec ?? decimales($n), ',', "\u{00A0}");
 }
 
-/** Données envoyées à l'écran. Même nombre de décimales partout, pour aligner les chiffres. */
+/** Données envoyées à l'écran. Pas de zéros ajoutés : « 650,000 » se lirait comme 650 mille. */
 function donnees_ecran(): array
 {
-    $liste = devises(true);
-    $dec = 0;
-    foreach ($liste as $d) {
-        $dec = max($dec, decimales($d['achat']), decimales($d['vente']));
-    }
+    // Une devise sans aucun prix n'a rien à dire au client.
+    $liste = array_values(array_filter(devises(true), fn ($d) => $d['achat'] !== null || $d['vente'] !== null));
     return [
         'version' => (int) reglage('version'),
         'exemple' => reglage('exemple') === '1',
@@ -200,8 +183,8 @@ function donnees_ecran(): array
             'nom' => DEVISES[$d['code']][0],
             'drapeau' => DEVISES[$d['code']][1],
             'unite' => nombre($d['unite']),
-            'achat' => nombre($d['achat'], $dec),
-            'vente' => nombre($d['vente'], $dec),
+            'achat' => nombre($d['achat'], max(decimales($d['achat']), decimales($d['vente']))),
+            'vente' => nombre($d['vente'], max(decimales($d['achat']), decimales($d['vente']))),
         ], $liste),
     ];
 }
