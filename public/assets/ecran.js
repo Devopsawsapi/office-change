@@ -182,9 +182,41 @@
   setInterval(horloge, 1000);
   setInterval(interroger, 10000);
   setInterval(messageSuivant, 10000);
-  setInterval(function () {
-    if (nombrePages() > 1) { page++; afficher(); $('lignes').className = page % 2 ? 'tourne-a' : 'tourne-b'; }
-  }, config.secondes * 1000);
+  setTimeout(tourner, config.secondes * 1000);
+
+  /** Page suivante. Quand le tableau est passé en entier le nombre de fois voulu, la bienvenue prend l'écran. */
+  var passages = 0;
+  function tourner() {
+    page = (page + 1) % nombrePages();
+    if (page === 0) passages++;
+    var attente = config.secondes * 1000;
+    if (config.passages && passages >= config.passages && Date.now() - dernierContact < 60000) {
+      passages = 0;
+      bienvenue();
+      attente += DUREE;
+    } else {
+      defiler();
+    }
+    setTimeout(tourner, attente);
+  }
+
+  /** Les lignes arrivent l'une après l'autre. */
+  function defiler() {
+    afficher();
+    var lignes = $('lignes').querySelectorAll('.ligne');
+    for (var i = 0; i < lignes.length; i++) lignes[i].style.animationDelay = i * 60 + 'ms';
+    $('lignes').className = 'defile';
+    setTimeout(function () { $('lignes').className = ''; }, 1600);
+  }
+
+  var DUREE = 7500;
+  function bienvenue() {
+    var b = $('bienvenue');
+    b.className = '';
+    b.hidden = false; // relance l'animation depuis le début
+    setTimeout(function () { defiler(); b.className = 'sortie'; }, DUREE - 700);
+    setTimeout(function () { b.hidden = true; }, DUREE);
+  }
 
   window.addEventListener('resize', ajuster);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(ajuster);

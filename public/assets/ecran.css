@@ -73,10 +73,8 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .ligne .prix.vente { color: var(--encre); border-top-color: rgba(16, 35, 74, .22); }
 .ligne.change .prix { animation: change 1.2s ease-in-out 4; }
 @keyframes change { 50% { background: #fff; color: var(--encre); } }
-.tourne-a .ligne { animation: page-a .5s ease-out; }
-.tourne-b .ligne { animation: page-b .5s ease-out; }
-@keyframes page-a { from { opacity: 0; } }
-@keyframes page-b { from { opacity: 0; } }
+.defile .ligne { animation: defile .55s cubic-bezier(.2, .8, .3, 1) backwards; }
+@keyframes defile { from { opacity: 0; transform: translateY(45%); } }
 .vide { margin: auto; padding: 4vh; background: var(--papier); font-size: 3.6vh; }
 
 footer { flex: none; height: 9vh; padding: 0 var(--bord); display: flex; align-items: center; font-size: 3vh; background: var(--encre); color: #fff; }
@@ -84,6 +82,24 @@ footer { flex: none; height: 9vh; padding: 0 var(--bord); display: flex; align-i
 #pages { padding-right: 2vw; white-space: nowrap; }
 #etat { text-align: right; }
 body.attention #etat { background: var(--alerte); font-weight: 700; padding: 1.1vh 1.2vw; }
+
+/* Bienvenue : les couleurs des deux colonnes balayent l'écran, puis la phrase et le logo se découvrent. */
+#bienvenue { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 9; overflow: hidden; }
+#bienvenue.sortie { transform: translateY(-101%); transition: transform .65s cubic-bezier(.7, 0, .3, 1); }
+.pan { position: absolute; top: 0; right: 0; bottom: 0; left: 0; animation: balaye .75s cubic-bezier(.7, 0, .2, 1) backwards; }
+.pan.bleu { background: var(--achat); }
+.pan.orange { background: var(--vente); left: 1.6vw; animation-delay: .16s; }
+.pan.blanc { background: #fff; left: 3.2vw; animation-delay: .32s; }
+@keyframes balaye { from { transform: translateX(-104%); } }
+.scene { position: absolute; top: 0; right: 0; bottom: 0; left: 3.2vw; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.phrase { font-size: 13vh; line-height: 1.15; font-weight: 700; color: var(--encre); max-width: 88vw; }
+.phrase span { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: .04em; }
+.phrase b { display: inline-block; animation: monte .7s cubic-bezier(.2, .8, .2, 1) backwards; }
+@keyframes monte { from { transform: translateY(110%); } }
+.scene img { width: 62vw; max-height: 36vh; object-fit: contain; margin: 5vh 0 4vh; animation: decouvre 1.1s cubic-bezier(.6, 0, .2, 1) 1.35s backwards; }
+@keyframes decouvre { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.lieu { font-size: 4.4vh; color: var(--encre-douce); max-width: 88vw; animation: parait .8s ease-out 2.2s backwards; }
+@keyframes parait { from { opacity: 0; } }
 
 /* Écran vertical ou téléphone */
 @media (orientation: portrait) {
@@ -102,6 +118,7 @@ body.attention #etat { background: var(--alerte); font-weight: 700; padding: 1.1
   .ligne .devise { flex-wrap: wrap; align-content: center; }
   .ligne img { height: 4.5vw; width: 6vw; margin-right: 2vw; } .ligne b { font-size: 4.9vw; line-height: 1; width: auto; }
   .nom { font-size: 2.9vw; flex-basis: 100%; margin-top: .6vw; } .nom em { display: inline; margin-left: 1vw; }
+  .phrase { font-size: 11vw; } .scene img { width: 84vw; margin: 7vw 0 6vw; } .lieu { font-size: 4vw; }
   footer { height: auto; min-height: 8vh; padding-top: 1vh; padding-bottom: 1vh; font-size: 2.9vw; } #etat { max-width: 48vw; }
 }
-@media (prefers-reduced-motion: reduce) { .ligne.change .prix, .tourne-a .ligne, .tourne-b .ligne { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ligne.change .prix, .defile .ligne, #bienvenue * { animation: none !important; } }

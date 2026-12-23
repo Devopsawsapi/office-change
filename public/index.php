@@ -8,6 +8,7 @@ $config = [
     'lignes' => (int) reglage('lignes'),
     'secondes' => (int) reglage('secondes'),
     'messages' => $messages,
+    'passages' => accueil() === '' ? 0 : passages(),
     'fuseau' => date_default_timezone_get(),
     'donnees' => donnees_ecran(),
 ];
@@ -47,6 +48,21 @@ $config = [
   <p id="pages"></p>
   <p id="etat" role="status"></p>
 </footer>
+<?php
+/* « Bienvenue chez Office Change » + logo qui contient déjà le nom : on écrit « Bienvenue chez », le logo dit la suite. */
+$phrase = accueil();
+if ($logo && reglage('logo_seul') === '1' && str_ends_with($phrase, reglage('societe'))) {
+    $phrase = trim(substr($phrase, 0, -strlen(reglage('societe'))));
+}
+?>
+<div id="bienvenue" aria-hidden="true" hidden>
+  <i class="pan bleu"></i><i class="pan orange"></i><i class="pan blanc"></i>
+  <div class="scene">
+    <p class="phrase"><?php foreach (preg_split('/\s+/u', $phrase, -1, PREG_SPLIT_NO_EMPTY) as $i => $mot): ?><span><b style="animation-delay: <?= 0.9 + 0.18 * $i ?>s"><?= e($mot) ?></b></span> <?php endforeach ?></p>
+    <?php if ($logo): ?><img src="<?= e($logo) ?>" alt=""><?php endif ?>
+    <p class="lieu"><?= e(reglage('agence')) ?></p>
+  </div>
+</div>
 <script id="config" type="application/json"><?= json_encode($config, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?></script>
 <script src="assets/ecran.js?v=<?= filemtime(__DIR__ . '/assets/ecran.js') ?>"></script>
 </body>

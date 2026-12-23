@@ -297,6 +297,7 @@ if ($gerant && $action === 'ecran') {
             regler('accueil', mb_substr(champ('accueil'), 0, 34));
         }
         regler('societe', mb_substr(champ('societe'), 0, 60));
+        regler('bienvenue_passages', (string) max(0, min(10, (int) champ('bienvenue_passages'))));
         regler('agence', mb_substr(champ('agence'), 0, 80));
         regler('messages', mb_substr(str_replace("\r", '', champ('messages')), 0, 1000));
         regler('lignes', (string) max(4, min(12, (int) champ('lignes'))));
@@ -486,10 +487,11 @@ unset($_SESSION['avis']);
 <form method="post" action="admin.php?page=ecran" enctype="multipart/form-data" class="fiche"><?= jeton() ?><input type="hidden" name="action" value="ecran">
   <label>Nom de la société<input name="societe" maxlength="60" value="<?= $v('societe') ?>" required></label>
   <label>Message de bienvenue, à côté du logo (vide pour ne rien afficher)<input name="accueil" maxlength="34" value="<?= $action === 'ecran' ? e(champ('accueil')) : e(accueil()) ?>"></label>
+  <label>Bienvenue animée en plein écran<select name="bienvenue_passages"><?php $choisi = $action === 'ecran' ? (int) champ('bienvenue_passages') : passages(); foreach ([0 => 'Jamais', 1 => 'Après chaque passage du tableau', 2 => 'Après 2 passages', 3 => 'Après 3 passages', 5 => 'Après 5 passages', 10 => 'Après 10 passages'] as $n => $t): ?><option value="<?= $n ?>"<?= $n === $choisi ? ' selected' : '' ?>><?= $t ?></option><?php endforeach ?></select></label>
   <label>Agence, adresse ou téléphone<input name="agence" maxlength="80" value="<?= $v('agence') ?>"></label>
   <label>Messages en bas de l’écran, un par ligne<textarea name="messages" rows="4" maxlength="1000"><?= $v('messages') ?></textarea></label>
   <label>Devises par page (4 à 12). Jusqu’à 2 de plus tiennent sans changer de page<input type="number" name="lignes" min="4" max="12" value="<?= $v('lignes') ?>"></label>
-  <label>Secondes avant la page suivante<input type="number" name="secondes" min="5" max="60" value="<?= $v('secondes') ?>"></label>
+  <label>Durée d’un passage du tableau, en secondes<input type="number" name="secondes" min="5" max="60" value="<?= $v('secondes') ?>"></label>
   <label>Logo (PNG, JPG ou WebP, 500 Ko maximum)<input type="file" name="logo" accept="image/png,image/jpeg,image/webp"></label>
   <?php if (reglage('logo')): ?><p><img class="logo" src="<?= e(reglage('logo')) ?>" alt="Logo actuel"></p>
   <label class="case"><input type="checkbox" name="sans_logo" value="1"> Retirer le logo</label><?php endif ?>

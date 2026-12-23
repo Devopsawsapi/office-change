@@ -175,13 +175,27 @@ function nombre(float|int|string|null $n, ?int $dec = null): string
     return $n === null ? '–' : number_format((float) $n, $dec ?? decimales($n), ',', "\u{00A0}");
 }
 
+/** Change avec les réglages, mais aussi à chaque mise à jour du site : les téléviseurs se rechargent alors tout seuls. */
+function version_ecran(): string
+{
+    $p = dirname(__DIR__) . '/public/';
+    return reglage('version') . '-' . max(filemtime($p . 'index.php'), filemtime($p . 'assets/ecran.js'), filemtime($p . 'assets/ecran.css'));
+}
+
+/** Nombre de passages du tableau avant la bienvenue en plein écran ; 0 = jamais. */
+function passages(): int
+{
+    $n = reglage('bienvenue_passages');
+    return $n === '' ? 2 : (int) $n;
+}
+
 /** Données envoyées à l'écran. Pas de zéros ajoutés : « 650,000 » se lirait comme 650 mille. */
 function donnees_ecran(): array
 {
     // Une devise sans aucun prix n'a rien à dire au client.
     $liste = array_values(array_filter(devises(true), fn ($d) => $d['achat'] !== null || $d['vente'] !== null));
     return [
-        'version' => (int) reglage('version'),
+        'version' => version_ecran(),
         'exemple' => reglage('exemple') === '1',
         'publie_le' => reglage('publie_le'),
         'maintenant' => time(),
